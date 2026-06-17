@@ -279,6 +279,34 @@ def main():
         if not components:
             continue
 
+        # --- Pipeline Parsing Layer ---
+        if "|" in components:
+            pipe_idx = components.index("|")
+            left_args = components[:pipe_idx]
+            right_args = components[pipe_idx+1:]
+            
+            left_exec = get_executable_path(left_args[0])
+            right_exec = get_executable_path(right_args[0])
+            
+            if left_exec and right_exec:
+                try:
+                    # Stream stdout of p1 directly into stdin of p2
+                    p1 = subprocess.Popen(left_args, executable=left_exec, stdout=subprocess.PIPE)
+                    p2 = subprocess.Popen(right_args, executable=right_exec, stdin=p1.stdout)
+                    
+                    # Close the parent's file descriptor for the pipe.
+                    # This allows p1 to receive a SIGPIPE if p2 exits prematurely.
+                    p1.stdout.close()
+                    p2.wait()
+                except Exception as e:
+                    sys.stderr.write(f"shell: pipeline error: {e}\n")
+                    sys.stderr.flush()
+            else:
+                original_input = " ".join(components)
+                sys.stdout.write(f"{original_input}: command not found\n")
+                sys.stdout.flush()
+            continue
+
         # --- Redirection Parsing Layer ---
         redirect_stdout_file = None
         redirect_stderr_file = None
