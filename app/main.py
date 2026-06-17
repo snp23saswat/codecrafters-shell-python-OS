@@ -1,6 +1,27 @@
 import os
+import readline
 import subprocess
 import sys
+
+# Define the set of recognized shell builtins
+BUILTINS = ["exit", "echo", "type"]
+
+
+def builtin_completer(text, state):
+    """
+    A completer function compatible with Python's readline module.
+    'text' is the word currently being typed.
+    'state' is an integer incremented by readline to fetch sequential matches.
+    """
+    # Filter builtins that start with the prefix typed by the user
+    matches = [b for b in BUILTINS if b.startswith(text)]
+    
+    if state < len(matches):
+        # readline automatically handles appending characters.
+        # We append a trailing space so the user can immediately type arguments.
+        return matches[state] + " "
+    else:
+        return None
 
 
 def parse_arguments(input_line):
@@ -107,15 +128,21 @@ def get_executable_path(command):
 
 
 def main():
-    BUILTINS = {"exit", "echo", "type"}
+    # --- Readline Configuration ---
+    # Register our custom completion logic
+    readline.set_completer(builtin_completer)
+    
+    # Configure Tab as the completion activation key trigger
+    readline.parse_and_bind("tab: complete")
 
     while True:
-        sys.stdout.write("$ ")
-        sys.stdout.flush()
-
-        input_line = sys.stdin.readline()
-
-        if not input_line:
+        try:
+            # input() automatically integrates with the configured readline module.
+            # Unlike sys.stdin.readline(), it manages the prompt printing internally 
+            # and omits the trailing '\n' from its return string.
+            input_line = input("$ ")
+        except EOFError:
+            # Handle End-Of-File (Stream closure) cleanly
             break
 
         components = parse_arguments(input_line)
@@ -126,30 +153,22 @@ def main():
         # --- Redirection Parsing Layer ---
         redirect_stdout_file = None
         redirect_stderr_file = None
-        file_mode = "w"  # Default file opening mode
+        file_mode = "w"
         
         if len(components) >= 3:
             operator = components[-2]
-            
-            # 1> or > (Overwrite stdout)
             if operator in (">", "1>"):
                 redirect_stdout_file = components[-1]
                 components = components[:-2]
                 file_mode = "w"
-            
-            # 1>> or >> (Append stdout)
             elif operator in (">>", "1>>"):
                 redirect_stdout_file = components[-1]
                 components = components[:-2]
                 file_mode = "a"
-            
-            # 2> (Overwrite stderr)
             elif operator == "2>":
                 redirect_stderr_file = components[-1]
                 components = components[:-2]
                 file_mode = "w"
-                
-            # 2>> (Append stderr)
             elif operator == "2>>":
                 redirect_stderr_file = components[-1]
                 components = components[:-2]
@@ -171,8 +190,6 @@ def main():
                 parent_dir = os.path.dirname(active_redirect_file)
                 if parent_dir:
                     os.makedirs(parent_dir, exist_ok=True)
-                
-                # Open with the matched mode ("w" or "a")
                 file_handle = open(active_redirect_file, file_mode)
                 
                 if redirect_stdout_file:
