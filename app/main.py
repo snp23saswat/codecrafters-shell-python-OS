@@ -3,10 +3,9 @@ import readline
 import subprocess
 import sys
 
-# Define the set of recognized shell builtins
-BUILTINS = ["exit", "echo", "type"]
+# 1. Add "jobs" to the recognized builtins
+BUILTINS = ["exit", "echo", "type", "jobs"]
 
-# Track completion states across sequential TAB events
 LAST_COMPLETION_TEXT = ""
 TAB_COUNT = 0
 
@@ -49,7 +48,6 @@ def get_longest_common_prefix(strings):
     if not strings:
         return ""
     
-    # Sort the strings; the LCP of the whole set is the LCP of the first and last element
     strings = sorted(strings)
     first, last = strings[0], strings[-1]
     
@@ -78,15 +76,11 @@ def shell_completer(text, state):
     if len(matches) > 1:
         lcp = get_longest_common_prefix(matches)
         
-        # Scenario A: The matches share a prefix longer than what the user typed.
-        # Perform partial completion up to that LCP (no trailing space).
         if len(lcp) > len(text):
             if state == 0:
                 return lcp
             return None
         
-        # Scenario B: No further expansion is possible without picking a path.
-        # Handle the iterative double-tab presentation logic natively.
         if state == 0:
             TAB_COUNT += 1
             if TAB_COUNT == 1:
@@ -102,7 +96,6 @@ def shell_completer(text, state):
         else:
             return None
 
-    # Scenario C: Exactly one match remains. Complete it with a trailing space.
     if state < len(matches):
         return matches[state] + " "
     else:
@@ -215,6 +208,9 @@ def main():
     readline.set_completer(shell_completer)
     readline.parse_and_bind("tab: complete")
 
+    # Future-proofing: State registry for background jobs
+    jobs_registry = {}
+
     while True:
         try:
             input_line = input("$ ")
@@ -301,6 +297,11 @@ def main():
                         stdout_target.write(f"{target_command} is {exec_path}\n")
                     else:
                         stdout_target.write(f"{target_command}: not found\n")
+            stdout_target.flush()
+            
+        # 2. Register the 'jobs' builtin with an empty implementation
+        elif command == "jobs":
+            # TODO: Implement job enumeration here
             stdout_target.flush()
 
         # --- External Program Routing ---
