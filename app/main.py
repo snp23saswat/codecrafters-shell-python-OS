@@ -5,28 +5,41 @@ import sys
 
 def parse_arguments(input_line):
     """
-    Parses an input line into a list of arguments, respecting single quotes
-    and concatenating adjacent strings.
+    Parses an input line into a list of arguments, respecting single and double quotes,
+    preserving internal whitespaces, and handling string concatenation.
     """
-    # Strip the trailing newline character
     line = input_line.rstrip("\n")
     
     args = []
     current_arg = []
-    in_quotes = False
-    has_content = False  # Track if we've started building an argument token
+    
+    # Track state: None (unquoted), "'" (single quotes), or '"' (double quotes)
+    quote_state = None
+    has_content = False  # Ensure empty strings like "" or '' are recognized as tokens
 
     for char in line:
-        if in_quotes:
+        if quote_state == "'":
             if char == "'":
-                in_quotes = False
-                has_content = True  # Handles empty quotes '' ensuring a token exists
+                quote_state = None
+                has_content = True  # Safely marks an empty or closed quote segment
             else:
                 current_arg.append(char)
                 has_content = True
-        else:
+                
+        elif quote_state == '"':
+            if char == '"':
+                quote_state = None
+                has_content = True
+            else:
+                current_arg.append(char)
+                has_content = True
+                
+        else:  # Unquoted state
             if char == "'":
-                in_quotes = True
+                quote_state = "'"
+                has_content = True
+            elif char == '"':
+                quote_state = '"'
                 has_content = True
             elif char.isspace():
                 if has_content:
@@ -37,7 +50,7 @@ def parse_arguments(input_line):
                 current_arg.append(char)
                 has_content = True
 
-    # Append the final argument if the line didn't end with a space
+    # Flush the final argument if the line didn't end with a space
     if has_content:
         args.append("".join(current_arg))
 
@@ -75,7 +88,6 @@ def main():
         if not input_line:
             break
 
-        # Use our custom state-machine parser instead of .strip().split()
         components = parse_arguments(input_line)
 
         if not components:
