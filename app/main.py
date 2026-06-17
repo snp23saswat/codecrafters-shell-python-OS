@@ -310,14 +310,28 @@ def main():
             stdout_target.flush()
             
         elif command == "jobs":
+            # 1. Gather jobs that are still actively running
+            active_jobs = []
             for jid, job in jobs_registry.items():
-                proc = job["process"]
+                if job["process"].poll() is None:
+                    active_jobs.append(jid)
+            
+            # 2. Sort chronologically to correctly identify current/previous markers
+            active_jobs.sort()
+            
+            # 3. Print jobs dynamically applying the +, -, or space marker
+            for jid in active_jobs:
+                job = jobs_registry[jid]
+                cmd_str = job["command"]
                 
-                # Check if the process has terminated (.poll() returns None if it is still running)
-                if proc.poll() is None:
-                    cmd_str = job["command"]
-                    # Format standard: [<id>]+  <padded_status><command>
-                    stdout_target.write(f"[{jid}]+  {'Running':<24}{cmd_str}\n")
+                if jid == active_jobs[-1]:
+                    marker = "+"
+                elif len(active_jobs) >= 2 and jid == active_jobs[-2]:
+                    marker = "-"
+                else:
+                    marker = " "
+                    
+                stdout_target.write(f"[{jid}]{marker}  {'Running':<24}{cmd_str}\n")
             stdout_target.flush()
 
         # --- External Program Routing ---
@@ -338,7 +352,6 @@ def main():
                         )
                         job_id = len(jobs_registry) + 1
                         
-                        # Store the reconstructed command string with the ampersand
                         reconstructed_cmd = " ".join([command] + args) + " &"
                         jobs_registry[job_id] = {
                             "process": process,
