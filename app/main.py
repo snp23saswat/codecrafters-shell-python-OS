@@ -7,18 +7,49 @@ import sys
 BUILTINS = ["exit", "echo", "type"]
 
 
-def builtin_completer(text, state):
+def get_all_matches(text):
     """
-    A completer function compatible with Python's readline module.
-    'text' is the word currently being typed.
-    'state' is an integer incremented by readline to fetch sequential matches.
+    Scans both builtins and directories in PATH to find all executable matches
+    starting with 'text'. Returns a sorted list of unique command names.
     """
-    # Filter builtins that start with the prefix typed by the user
-    matches = [b for b in BUILTINS if b.startswith(text)]
+    matches = set()
+
+    # 1. Check builtins
+    for b in BUILTINS:
+        if b.startswith(text):
+            matches.add(b)
+
+    # 2. Check executables in PATH directories
+    path_env = os.environ.get("PATH")
+    if path_env:
+        path_separator = ";" if os.name == "nt" else ":"
+        directories = path_env.split(path_separator)
+
+        for directory in directories:
+            # Handle non-existent or inaccessible directories gracefully
+            if not os.path.isdir(directory):
+                continue
+            try:
+                for filename in os.listdir(directory):
+                    if filename.startswith(text):
+                        full_path = os.path.join(directory, filename)
+                        # Ensure it's a file and has execute permissions
+                        if os.path.isfile(full_path) and os.access(full_path, os.X_OK):
+                            matches.add(filename)
+            except Exception:
+                # Silently ignore permission errors reading specific directories
+                continue
+
+    return sorted(list(matches))
+
+
+def shell_completer(text, state):
+    """
+    GNU Readline completer that returns sequential command completions.
+    """
+    matches = get_all_matches(text)
     
     if state < len(matches):
-        # readline automatically handles appending characters.
-        # We append a trailing space so the user can immediately type arguments.
         return matches[state] + " "
     else:
         return None
@@ -129,20 +160,13 @@ def get_executable_path(command):
 
 def main():
     # --- Readline Configuration ---
-    # Register our custom completion logic
-    readline.set_completer(builtin_completer)
-    
-    # Configure Tab as the completion activation key trigger
+    readline.set_completer(shell_completer)
     readline.parse_and_bind("tab: complete")
 
     while True:
         try:
-            # input() automatically integrates with the configured readline module.
-            # Unlike sys.stdin.readline(), it manages the prompt printing internally 
-            # and omits the trailing '\n' from its return string.
             input_line = input("$ ")
         except EOFError:
-            # Handle End-Of-File (Stream closure) cleanly
             break
 
         components = parse_arguments(input_line)
