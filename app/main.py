@@ -126,28 +126,34 @@ def main():
         # --- Redirection Parsing Layer ---
         redirect_stdout_file = None
         redirect_stderr_file = None
-        file_mode = "w"  # Default to overwrite mode
+        file_mode = "w"  # Default file opening mode
         
         if len(components) >= 3:
             operator = components[-2]
             
-            # Match standard output overwrite
+            # 1> or > (Overwrite stdout)
             if operator in (">", "1>"):
                 redirect_stdout_file = components[-1]
                 components = components[:-2]
                 file_mode = "w"
             
-            # Match standard output append
+            # 1>> or >> (Append stdout)
             elif operator in (">>", "1>>"):
                 redirect_stdout_file = components[-1]
                 components = components[:-2]
-                file_mode = "a"  # Append mode flags preserve byte configurations
+                file_mode = "a"
             
-            # Match standard error overwrite
+            # 2> (Overwrite stderr)
             elif operator == "2>":
                 redirect_stderr_file = components[-1]
                 components = components[:-2]
                 file_mode = "w"
+                
+            # 2>> (Append stderr)
+            elif operator == "2>>":
+                redirect_stderr_file = components[-1]
+                components = components[:-2]
+                file_mode = "a"
 
         if not components:
             continue
@@ -166,7 +172,7 @@ def main():
                 if parent_dir:
                     os.makedirs(parent_dir, exist_ok=True)
                 
-                # Use the dynamically assigned mode string ("w" vs "a")
+                # Open with the matched mode ("w" or "a")
                 file_handle = open(active_redirect_file, file_mode)
                 
                 if redirect_stdout_file:
