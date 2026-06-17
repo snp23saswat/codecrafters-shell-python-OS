@@ -1,4 +1,5 @@
 import os
+import io
 import readline
 import subprocess
 import sys
@@ -247,6 +248,34 @@ def reap_jobs(jobs_registry, stdout_target, print_all=False):
         del jobs_registry[jid]
 
 
+def execute_builtin(command, args, stdout_target, jobs_registry, file_handle=None):
+    """
+    Extracted logic to execute shell builtins uniformly in both standalone contexts and pipelines.
+    """
+    if command == "exit":
+        if file_handle:
+            file_handle.close()
+        sys.exit(0)
+    elif command == "echo":
+        output = " ".join(args)
+        stdout_target.write(f"{output}\n")
+        stdout_target.flush()
+    elif command == "type":
+        if args:
+            target_command = args[0]
+            if target_command in BUILTINS:
+                stdout_target.write(f"{target_command} is a shell builtin\n")
+            else:
+                exec_path = get_executable_path(target_command)
+                if exec_path:
+                    stdout_target.write(f"{target_command} is {exec_path}\n")
+                else:
+                    stdout_target.write(f"{target_command}: not found\n")
+        stdout_target.flush()
+    elif command == "jobs":
+        reap_jobs(jobs_registry, stdout_target, print_all=True)
+
+
 def main():
     # --- Readline Configuration ---
     readline.set_completer(shell_completer)
@@ -257,7 +286,6 @@ def main():
 
     while True:
         # --- PRE-PROMPT REAPING ---
-        # Quietly check for and reap newly completed background jobs
         reap_jobs(jobs_registry, sys.stdout, print_all=False)
 
         try:
@@ -285,26 +313,50 @@ def main():
             left_args = components[:pipe_idx]
             right_args = components[pipe_idx+1:]
             
-            left_exec = get_executable_path(left_args[0])
-            right_exec = get_executable_path(right_args[0])
+            left_cmd = left_args[0]
+            right_cmd = right_args[0]
             
-            if left_exec and right_exec:
-                try:
-                    # Stream stdout of p1 directly into stdin of p2
-                    p1 = subprocess.Popen(left_args, executable=left_exec, stdout=subprocess.PIPE)
-                    p2 = subprocess.Popen(right_args, executable=right_exec, stdin=p1.stdout)
-                    
-                    # Close the parent's file descriptor for the pipe.
-                    # This allows p1 to receive a SIGPIPE if p2 exits prematurely.
-                    p1.stdout.close()
-                    p2.wait()
-                except Exception as e:
-                    sys.stderr.write(f"shell: pipeline error: {e}\n")
-                    sys.stderr.flush()
+            left_stdout_data = b""
+            left_process = None
+            
+            # --- LEFT COMMAND (Producer) ---
+            if left_cmd in BUILTINS:
+                captured = io.StringIO()
+                execute_builtin(left_cmd, left_args[1:], captured, jobs_registry)
+                left_stdout_data = captured.getvalue().encode()
             else:
-                original_input = " ".join(components)
-                sys.stdout.write(f"{original_input}: command not found\n")
-                sys.stdout.flush()
+                left_exec = get_executable_path(left_cmd)
+                if left_exec:
+                    left_process = subprocess.Popen(left_args, executable=left_exec, stdout=subprocess.PIPE)
+                else:
+                    original_input = " ".join(left_args)
+                    sys.stdout.write(f"{original_input}: command not found\n")
+                    sys.stdout.flush()
+                    continue
+
+            # --- RIGHT COMMAND (Consumer) ---
+            if right_cmd in BUILTINS:
+                if left_process:
+                    # Built-ins like `type` don't block on stdin natively. Close the pipe to
+                    # gracefully handle producers (like `tail -f`) via SIGPIPE OS mechanics.
+                    left_process.stdout.close()
+                execute_builtin(right_cmd, right_args[1:], sys.stdout, jobs_registry)
+            else:
+                right_exec = get_executable_path(right_cmd)
+                if right_exec:
+                    if left_cmd in BUILTINS:
+                        # Feed captured builtin memory buffer into the external process stream
+                        right_process = subprocess.Popen(right_args, executable=right_exec, stdin=subprocess.PIPE)
+                        right_process.communicate(input=left_stdout_data)
+                    else:
+                        # Stream straight OS-level stdout to stdin
+                        right_process = subprocess.Popen(right_args, executable=right_exec, stdin=left_process.stdout)
+                        left_process.stdout.close()
+                        right_process.wait()
+                else:
+                    original_input = " ".join(right_args)
+                    sys.stdout.write(f"{original_input}: command not found\n")
+                    sys.stdout.flush()
             continue
 
         # --- Redirection Parsing Layer ---
@@ -361,32 +413,8 @@ def main():
                 continue
 
         # --- Builtin Command Routing ---
-        if command == "exit":
-            if file_handle:
-                file_handle.close()
-            sys.exit(0)
-
-        elif command == "echo":
-            output = " ".join(args)
-            stdout_target.write(f"{output}\n")
-            stdout_target.flush()
-
-        elif command == "type":
-            if args:
-                target_command = args[0]
-                if target_command in BUILTINS:
-                    stdout_target.write(f"{target_command} is a shell builtin\n")
-                else:
-                    exec_path = get_executable_path(target_command)
-                    if exec_path:
-                        stdout_target.write(f"{target_command} is {exec_path}\n")
-                    else:
-                        stdout_target.write(f"{target_command}: not found\n")
-            stdout_target.flush()
-            
-        elif command == "jobs":
-            # Pass print_all=True to also enumerate the active 'Running' states
-            reap_jobs(jobs_registry, stdout_target, print_all=True)
+        if command in BUILTINS:
+            execute_builtin(command, args, stdout_target, jobs_registry, file_handle)
 
         # --- External Program Routing ---
         else:
@@ -405,7 +433,6 @@ def main():
                             stderr=sub_stderr
                         )
                         
-                        # Find the lowest available positive integer for the job ID
                         job_id = 1
                         while job_id in jobs_registry:
                             job_id += 1
