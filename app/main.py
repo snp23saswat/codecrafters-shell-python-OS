@@ -377,6 +377,7 @@ def main():
                             stderr=sub_stderr
                         )
                         
+                        # Find the lowest available positive integer for the job ID
                         job_id = 1
                         while job_id in jobs_registry:
                             job_id += 1
