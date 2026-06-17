@@ -6,7 +6,7 @@ import sys
 # Define the set of recognized shell builtins
 BUILTINS = ["exit", "echo", "type"]
 
-# Track completion state cleanly across tab iterations
+# Track completion states across sequential TAB events
 LAST_COMPLETION_TEXT = ""
 TAB_COUNT = 0
 
@@ -42,49 +42,67 @@ def get_all_matches(text):
     return sorted(list(matches))
 
 
+def get_longest_common_prefix(strings):
+    """
+    Returns the longest common prefix shared across a list of strings.
+    """
+    if not strings:
+        return ""
+    
+    # Sort the strings; the LCP of the whole set is the LCP of the first and last element
+    strings = sorted(strings)
+    first, last = strings[0], strings[-1]
+    
+    i = 0
+    while i < len(first) and i < len(last) and first[i] == last[i]:
+        i += 1
+        
+    return first[:i]
+
+
 def shell_completer(text, state):
     """
-    Unified GNU Readline completer that intercepts multi-match counts
-    without relying on external, non-TTY-sensitive display hooks.
+    Advanced Readline completer implementing Longest Common Prefix (LCP) 
+    partial completions for multi-match scenarios.
     """
     global LAST_COMPLETION_TEXT, TAB_COUNT
 
     current_line = readline.get_line_buffer()
     
-    # If the user modified the line buffer context, reset our counters
     if current_line != LAST_COMPLETION_TEXT:
         LAST_COMPLETION_TEXT = current_line
         TAB_COUNT = 0
 
     matches = get_all_matches(text)
 
-    # We only intervene if there are MULTIPLE distinct matches available
     if len(matches) > 1:
-        # State 0 represents the initialization loop pass of the current TAB action
+        lcp = get_longest_common_prefix(matches)
+        
+        # Scenario A: The matches share a prefix longer than what the user typed.
+        # Perform partial completion up to that LCP (no trailing space).
+        if len(lcp) > len(text):
+            if state == 0:
+                return lcp
+            return None
+        
+        # Scenario B: No further expansion is possible without picking a path.
+        # Handle the iterative double-tab presentation logic natively.
         if state == 0:
             TAB_COUNT += 1
-            
             if TAB_COUNT == 1:
-                # First TAB press: Ring the bell
                 sys.stdout.write("\x07")
                 sys.stdout.flush()
                 return None
-                
             elif TAB_COUNT >= 2:
-                # Second TAB press: Print choices on a fresh newline
                 sys.stdout.write("\n" + "  ".join(matches) + "\n")
-                
-                # Re-paint the primary shell prompt and original line buffer content
                 sys.stdout.write(f"$ {current_line}")
                 sys.stdout.flush()
-                
-                # Resynchronize readline cursor offsets manually
                 readline.redisplay()
                 return None
         else:
             return None
 
-    # Fallback to standard completion mechanics if exactly one match exists
+    # Scenario C: Exactly one match remains. Complete it with a trailing space.
     if state < len(matches):
         return matches[state] + " "
     else:
