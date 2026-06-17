@@ -124,13 +124,16 @@ def main():
             continue
 
         # --- Redirection Parsing Layer ---
-        redirect_file = None
+        redirect_stdout_file = None
+        redirect_stderr_file = None
         
-        # Check if either '>' or '1>' is present in the arguments list
         if len(components) >= 3:
-            if components[-2] in (">", "1>"):
-                redirect_file = components[-1]
-                # Slice the operator and filename out of our command array
+            operator = components[-2]
+            if operator in (">", "1>"):
+                redirect_stdout_file = components[-1]
+                components = components[:-2]
+            elif operator == "2>":
+                redirect_stderr_file = components[-1]
                 components = components[:-2]
 
         if not components:
@@ -139,20 +142,26 @@ def main():
         command = components[0]
         args = components[1:]
 
-        # Create or clear the target file early if redirection is active
+        # Default streaming destinations (the terminal)
         stdout_target = sys.stdout
+        stderr_target = sys.stderr
+        
         file_handle = None
         
-        if redirect_file:
+        # Determine active redirection context
+        active_redirect_file = redirect_stdout_file or redirect_stderr_file
+        if active_redirect_file:
             try:
-                # Ensure parent directories exist
-                parent_dir = os.path.dirname(redirect_file)
+                parent_dir = os.path.dirname(active_redirect_file)
                 if parent_dir:
                     os.makedirs(parent_dir, exist_ok=True)
                 
-                # Open file in overwrite mode ('w')
-                file_handle = open(redirect_file, "w")
-                stdout_target = file_handle
+                file_handle = open(active_redirect_file, "w")
+                
+                if redirect_stdout_file:
+                    stdout_target = file_handle
+                else:
+                    stderr_target = file_handle
             except Exception as e:
                 sys.stderr.write(f"shell: redirection error: {e}\n")
                 sys.stderr.flush()
@@ -190,21 +199,25 @@ def main():
             
             if exec_path:
                 try:
-                    if file_handle:
-                        # Redirect only stdout, leaving stderr pointing to standard terminal output
-                        subprocess.run([command] + args, executable=exec_path, stdout=file_handle)
-                    else:
-                        subprocess.run([command] + args, executable=exec_path)
+                    # Pass the appropriate open file descriptor or None (inherits terminal)
+                    sub_stdout = file_handle if redirect_stdout_file else None
+                    sub_stderr = file_handle if redirect_stderr_file else None
+                    
+                    subprocess.run(
+                        [command] + args, 
+                        executable=exec_path, 
+                        stdout=sub_stdout, 
+                        stderr=sub_stderr
+                    )
                 except Exception as e:
-                    sys.stderr.write(f"Error executing {command}: {e}\n")
-                    sys.stderr.flush()
+                    stderr_target.write(f"Error executing {command}: {e}\n")
+                    stderr_target.flush()
             else:
-                # Note: Unrecognized command errors are written to the terminal stream, not the redirected file
-                original_input = " ".join(components + ([components[-2], redirect_file] if redirect_file else []))
-                sys.stdout.write(f"{original_input}: command not found\n")
-                sys.stdout.flush()
+                # Builtin shell errors go to stderr_target
+                original_input = " ".join(components + ([operator, active_redirect_file] if active_redirect_file else []))
+                stderr_target.write(f"{original_input}: command not found\n")
+                stderr_target.flush()
 
-        # Clean up file structures safely at the end of the cycle
         if file_handle:
             file_handle.close()
 
