@@ -5,8 +5,8 @@ import sys
 
 def parse_arguments(input_line):
     """
-    Parses an input line into a list of arguments, respecting single and double quotes,
-    preserving internal whitespaces, and handling string concatenation.
+    Parses an input line into a list of arguments, respecting single quotes,
+    double quotes, and backslash escaping outside of quotes.
     """
     line = input_line.rstrip("\n")
     
@@ -15,13 +15,21 @@ def parse_arguments(input_line):
     
     # Track state: None (unquoted), "'" (single quotes), or '"' (double quotes)
     quote_state = None
+    escape_next = False
     has_content = False  # Ensure empty strings like "" or '' are recognized as tokens
 
     for char in line:
+        if escape_next:
+            # Under the escaped state, the current character is treated literally
+            current_arg.append(char)
+            has_content = True
+            escape_next = False
+            continue
+
         if quote_state == "'":
             if char == "'":
                 quote_state = None
-                has_content = True  # Safely marks an empty or closed quote segment
+                has_content = True
             else:
                 current_arg.append(char)
                 has_content = True
@@ -35,7 +43,9 @@ def parse_arguments(input_line):
                 has_content = True
                 
         else:  # Unquoted state
-            if char == "'":
+            if char == "\\":
+                escape_next = True
+            elif char == "'":
                 quote_state = "'"
                 has_content = True
             elif char == '"':
@@ -50,7 +60,7 @@ def parse_arguments(input_line):
                 current_arg.append(char)
                 has_content = True
 
-    # Flush the final argument if the line didn't end with a space
+    # Flush the final argument if the line didn't end with an unescaped space
     if has_content:
         args.append("".join(current_arg))
 
