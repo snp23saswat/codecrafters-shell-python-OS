@@ -204,6 +204,49 @@ def get_executable_path(command):
     return None
 
 
+def reap_jobs(jobs_registry, stdout_target, print_all=False):
+    """
+    Checks the status of all registered background jobs.
+    If a job has finished, prints its 'Done' status and removes it from the registry.
+    If 'print_all' is True (for the jobs builtin), also prints 'Running' jobs.
+    """
+    all_jids = sorted(list(jobs_registry.keys()))
+    jobs_to_remove = []
+    
+    for jid in all_jids:
+        job = jobs_registry[jid]
+        proc = job["process"]
+        base_cmd = job["command"]
+        
+        # 1. Determine marker based on the current snapshot of jobs
+        if jid == all_jids[-1]:
+            marker = "+"
+        elif len(all_jids) >= 2 and jid == all_jids[-2]:
+            marker = "-"
+        else:
+            marker = " "
+            
+        # 2. Evaluate job status (Running vs Done)
+        if proc.poll() is None:
+            status = "Running"
+            cmd_str = base_cmd + " &"
+            if print_all:
+                stdout_target.write(f"[{jid}]{marker}  {status:<24}{cmd_str}\n")
+        else:
+            status = "Done"
+            cmd_str = base_cmd
+            jobs_to_remove.append(jid)
+            # We always print 'Done' jobs regardless of the 'print_all' flag
+            stdout_target.write(f"[{jid}]{marker}  {status:<24}{cmd_str}\n")
+            
+    if print_all or jobs_to_remove:
+        stdout_target.flush()
+        
+    # 3. Reap the completed jobs from the registry to shift markers for the next cycle
+    for jid in jobs_to_remove:
+        del jobs_registry[jid]
+
+
 def main():
     # --- Readline Configuration ---
     readline.set_completer(shell_completer)
@@ -213,6 +256,10 @@ def main():
     jobs_registry = {}
 
     while True:
+        # --- PRE-PROMPT REAPING ---
+        # Quietly check for and reap newly completed background jobs
+        reap_jobs(jobs_registry, sys.stdout, print_all=False)
+
         try:
             input_line = input("$ ")
         except EOFError:
@@ -310,39 +357,8 @@ def main():
             stdout_target.flush()
             
         elif command == "jobs":
-            # 1. Grab all active and zombie jobs currently in the registry
-            all_jids = sorted(list(jobs_registry.keys()))
-            jobs_to_remove = []
-            
-            for jid in all_jids:
-                job = jobs_registry[jid]
-                proc = job["process"]
-                base_cmd = job["command"]
-                
-                # 2. Determine marker based on the current full list of jobs
-                if jid == all_jids[-1]:
-                    marker = "+"
-                elif len(all_jids) >= 2 and jid == all_jids[-2]:
-                    marker = "-"
-                else:
-                    marker = " "
-                    
-                # 3. Evaluate job status (Running vs Done)
-                if proc.poll() is None:
-                    status = "Running"
-                    cmd_str = base_cmd + " &"
-                else:
-                    status = "Done"
-                    cmd_str = base_cmd
-                    jobs_to_remove.append(jid)
-                    
-                # 4. Print with dynamic formatting and padding
-                stdout_target.write(f"[{jid}]{marker}  {status:<24}{cmd_str}\n")
-            stdout_target.flush()
-            
-            # 5. Reap the completed jobs from the registry to shift markers for the next call
-            for jid in jobs_to_remove:
-                del jobs_registry[jid]
+            # Pass print_all=True to also enumerate the active 'Running' states
+            reap_jobs(jobs_registry, stdout_target, print_all=True)
 
         # --- External Program Routing ---
         else:
