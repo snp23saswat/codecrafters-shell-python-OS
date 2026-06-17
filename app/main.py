@@ -3,9 +3,10 @@ import readline
 import subprocess
 import sys
 
-# 1. Add "jobs" to the recognized builtins
+# Define the set of recognized shell builtins
 BUILTINS = ["exit", "echo", "type", "jobs"]
 
+# Track completion states across sequential TAB events
 LAST_COMPLETION_TEXT = ""
 TAB_COUNT = 0
 
@@ -208,7 +209,7 @@ def main():
     readline.set_completer(shell_completer)
     readline.parse_and_bind("tab: complete")
 
-    # Future-proofing: State registry for background jobs
+    # State registry for background jobs
     jobs_registry = {}
 
     while True:
@@ -218,6 +219,15 @@ def main():
             break
 
         components = parse_arguments(input_line)
+
+        if not components:
+            continue
+
+        # --- Background Job Parsing Layer ---
+        run_in_background = False
+        if components[-1] == "&":
+            run_in_background = True
+            components.pop() # Remove the '&' token
 
         if not components:
             continue
@@ -299,9 +309,8 @@ def main():
                         stdout_target.write(f"{target_command}: not found\n")
             stdout_target.flush()
             
-        # 2. Register the 'jobs' builtin with an empty implementation
         elif command == "jobs":
-            # TODO: Implement job enumeration here
+            # Will handle job enumeration in a future stage
             stdout_target.flush()
 
         # --- External Program Routing ---
@@ -313,17 +322,34 @@ def main():
                     sub_stdout = file_handle if redirect_stdout_file else None
                     sub_stderr = file_handle if redirect_stderr_file else None
                     
-                    subprocess.run(
-                        [command] + args, 
-                        executable=exec_path, 
-                        stdout=sub_stdout, 
-                        stderr=sub_stderr
-                    )
+                    if run_in_background:
+                        # Use Popen to launch without blocking
+                        process = subprocess.Popen(
+                            [command] + args, 
+                            executable=exec_path, 
+                            stdout=sub_stdout, 
+                            stderr=sub_stderr
+                        )
+                        # Register the job sequentially
+                        job_id = len(jobs_registry) + 1
+                        jobs_registry[job_id] = process
+                        
+                        # Print confirmation to stdout
+                        sys.stdout.write(f"[{job_id}] {process.pid}\n")
+                        sys.stdout.flush()
+                    else:
+                        # Use run for standard foreground blocking execution
+                        subprocess.run(
+                            [command] + args, 
+                            executable=exec_path, 
+                            stdout=sub_stdout, 
+                            stderr=sub_stderr
+                        )
                 except Exception as e:
                     stderr_target.write(f"Error executing {command}: {e}\n")
                     stderr_target.flush()
             else:
-                original_input = " ".join(components + ([operator, active_redirect_file] if active_redirect_file else []))
+                original_input = " ".join(components + (["&"] if run_in_background else []) + ([operator, active_redirect_file] if active_redirect_file else []))
                 stderr_target.write(f"{original_input}: command not found\n")
                 stderr_target.flush()
 
