@@ -126,15 +126,28 @@ def main():
         # --- Redirection Parsing Layer ---
         redirect_stdout_file = None
         redirect_stderr_file = None
+        file_mode = "w"  # Default to overwrite mode
         
         if len(components) >= 3:
             operator = components[-2]
+            
+            # Match standard output overwrite
             if operator in (">", "1>"):
                 redirect_stdout_file = components[-1]
                 components = components[:-2]
+                file_mode = "w"
+            
+            # Match standard output append
+            elif operator in (">>", "1>>"):
+                redirect_stdout_file = components[-1]
+                components = components[:-2]
+                file_mode = "a"  # Append mode flags preserve byte configurations
+            
+            # Match standard error overwrite
             elif operator == "2>":
                 redirect_stderr_file = components[-1]
                 components = components[:-2]
+                file_mode = "w"
 
         if not components:
             continue
@@ -142,13 +155,10 @@ def main():
         command = components[0]
         args = components[1:]
 
-        # Default streaming destinations (the terminal)
         stdout_target = sys.stdout
         stderr_target = sys.stderr
-        
         file_handle = None
         
-        # Determine active redirection context
         active_redirect_file = redirect_stdout_file or redirect_stderr_file
         if active_redirect_file:
             try:
@@ -156,7 +166,8 @@ def main():
                 if parent_dir:
                     os.makedirs(parent_dir, exist_ok=True)
                 
-                file_handle = open(active_redirect_file, "w")
+                # Use the dynamically assigned mode string ("w" vs "a")
+                file_handle = open(active_redirect_file, file_mode)
                 
                 if redirect_stdout_file:
                     stdout_target = file_handle
@@ -199,7 +210,6 @@ def main():
             
             if exec_path:
                 try:
-                    # Pass the appropriate open file descriptor or None (inherits terminal)
                     sub_stdout = file_handle if redirect_stdout_file else None
                     sub_stderr = file_handle if redirect_stderr_file else None
                     
@@ -213,7 +223,6 @@ def main():
                     stderr_target.write(f"Error executing {command}: {e}\n")
                     stderr_target.flush()
             else:
-                # Builtin shell errors go to stderr_target
                 original_input = " ".join(components + ([operator, active_redirect_file] if active_redirect_file else []))
                 stderr_target.write(f"{original_input}: command not found\n")
                 stderr_target.flush()
