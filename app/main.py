@@ -6,6 +6,10 @@ import sys
 # Define the set of recognized shell builtins
 BUILTINS = ["exit", "echo", "type"]
 
+# Track completion state to differentiate between the first and second TAB press
+LAST_COMPLETION_TEXT = ""
+TAB_COUNT = 0
+
 
 def get_all_matches(text):
     """
@@ -26,18 +30,15 @@ def get_all_matches(text):
         directories = path_env.split(path_separator)
 
         for directory in directories:
-            # Handle non-existent or inaccessible directories gracefully
             if not os.path.isdir(directory):
                 continue
             try:
                 for filename in os.listdir(directory):
                     if filename.startswith(text):
                         full_path = os.path.join(directory, filename)
-                        # Ensure it's a file and has execute permissions
                         if os.path.isfile(full_path) and os.access(full_path, os.X_OK):
                             matches.add(filename)
             except Exception:
-                # Silently ignore permission errors reading specific directories
                 continue
 
     return sorted(list(matches))
@@ -45,14 +46,54 @@ def get_all_matches(text):
 
 def shell_completer(text, state):
     """
-    GNU Readline completer that returns sequential command completions.
+    Standard GNU Readline completer. If a unique match exists, it handles it.
+    If multiple matches exist, it passes them down to our display hook.
     """
+    global LAST_COMPLETION_TEXT, TAB_COUNT
+
+    # If the user is typing something new, reset our tab tracking state
+    current_line = readline.get_line_buffer()
+    if current_line != LAST_COMPLETION_TEXT:
+        LAST_COMPLETION_TEXT = current_line
+        TAB_COUNT = 0
+
     matches = get_all_matches(text)
     
     if state < len(matches):
-        return matches[state] + " "
+        # If there's exactly one match, append a trailing space
+        if len(matches) == 1:
+            return matches[state] + " "
+        return matches[state]
     else:
         return None
+
+
+def custom_matches_display(substitution, matches, longest_match_len):
+    """
+    Overrides how readline presents multiple matches when the user hits TAB.
+    """
+    global TAB_COUNT
+    TAB_COUNT += 1
+
+    if TAB_COUNT == 1:
+        # On the first TAB press, ring the terminal bell (\x07)
+        sys.stdout.write("\x07")
+        sys.stdout.flush()
+    elif TAB_COUNT >= 2:
+        # On the second TAB press, format and print matches on a new line
+        # The 'matches' list provided by readline includes the prefix at index 0,
+        # so we filter it out to get the actual unique command options.
+        actual_matches = sorted(list(set(matches[1:])))
+        
+        # Display matches separated by two spaces on a new line
+        sys.stdout.write("\n" + "  ".join(actual_matches) + "\n")
+        
+        # Re-render the shell prompt and the user's active buffer
+        sys.stdout.write(f"$ {readline.get_line_buffer()}")
+        sys.stdout.flush()
+        
+        # Force readline to recognize the cursor position after manual terminal updates
+        readline.redisplay()
 
 
 def parse_arguments(input_line):
@@ -162,6 +203,9 @@ def main():
     # --- Readline Configuration ---
     readline.set_completer(shell_completer)
     readline.parse_and_bind("tab: complete")
+    
+    # Register our custom intercept hook for handling multiple matches
+    readline.set_completion_display_matches_hook(custom_matches_display)
 
     while True:
         try:
