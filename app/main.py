@@ -237,6 +237,7 @@ def reap_jobs(jobs_registry, stdout_target, print_all=False):
             status = "Done"
             cmd_str = base_cmd
             jobs_to_remove.append(jid)
+            # We always print 'Done' jobs regardless of the 'print_all' flag
             stdout_target.write(f"[{jid}]{marker}  {status:<24}{cmd_str}\n")
             
     if print_all or jobs_to_remove:
@@ -276,9 +277,11 @@ def execute_builtin(command, args, stdout_target, jobs_registry, file_handle=Non
 
 
 def main():
+    # --- Readline Configuration ---
     readline.set_completer(shell_completer)
     readline.parse_and_bind("tab: complete")
 
+    # State registry for background jobs
     jobs_registry = {}
 
     while True:
@@ -305,7 +308,6 @@ def main():
             continue
 
         # --- Redirection Parsing Layer ---
-        # Moved *above* Pipeline execution so redirection configs apply uniformly
         redirect_stdout_file = None
         redirect_stderr_file = None
         file_mode = "w"
@@ -345,7 +347,6 @@ def main():
 
         # --- MULTI-STAGE PIPELINE Execution ---
         if "|" in components:
-            # Dynamically slice our components into sequential sub-arrays
             pipeline_cmds = []
             current_cmd = []
             for token in components:
@@ -368,8 +369,6 @@ def main():
                 cmd = cmd_args[0]
                 is_last = (i == len(pipeline_cmds) - 1)
                 
-                # Intermediate commands pipe into memory; the final command pipes to 
-                # terminal or respects file redirection if requested.
                 if is_last:
                     out_target = file_handle if redirect_stdout_file else None
                     err_target = file_handle if redirect_stderr_file else None
@@ -378,7 +377,6 @@ def main():
                     err_target = None
 
                 if cmd in BUILTINS:
-                    # Clear trailing pipe dependencies as builtins don't hook to stdin natively
                     if prev_stdout is not None:
                         prev_stdout.close()
                         prev_stdout = None
@@ -389,7 +387,6 @@ def main():
                         out_stream = file_handle if redirect_stdout_file else sys.stdout
                         execute_builtin(cmd, cmd_args[1:], out_stream, jobs_registry, file_handle)
                     else:
-                        # Capture memory bytes internally so the next child process can read it
                         captured = io.StringIO()
                         execute_builtin(cmd, cmd_args[1:], captured, jobs_registry, file_handle)
                         prev_builtin_output = captured.getvalue().encode()
@@ -397,7 +394,6 @@ def main():
                     exec_path = get_executable_path(cmd)
                     if exec_path:
                         try:
-                            # Attach pipeline stdin to the previous command's output
                             curr_stdin = None
                             if prev_builtin_output is not None:
                                 curr_stdin = subprocess.PIPE
@@ -412,14 +408,11 @@ def main():
                                 stderr=err_target
                             )
                             
-                            # Inject built-in text manually directly into the pipe buffer
                             if prev_builtin_output is not None:
                                 p.stdin.write(prev_builtin_output)
                                 p.stdin.close()
                                 prev_builtin_output = None
                                 
-                            # CRITICAL: Drop the parent shell's file descriptor immediately 
-                            # so downstream closures cascade back upwards via SIGPIPE
                             if prev_stdout is not None:
                                 prev_stdout.close()
                                 prev_stdout = None
@@ -445,7 +438,6 @@ def main():
                             prev_stdout = None
                         prev_builtin_output = None
 
-            # Finalize execution behavior (Background vs Foreground waiting)
             if run_in_background and processes:
                 job_id = 1
                 while job_id in jobs_registry:
@@ -464,8 +456,11 @@ def main():
             if file_handle:
                 file_handle.close()
                 
-            # Loop bypass: pipeline handles simple-command executions internally
             continue
+
+        # ---> RESTORED MISSING VARIABLE ASSIGNMENT FOR STANDALONE CMDS <---
+        command = components[0]
+        args = components[1:]
 
         # --- Builtin Command Routing (Standalone) ---
         if command in BUILTINS:
@@ -513,7 +508,12 @@ def main():
                     stderr_target.write(f"Error executing {command}: {e}\n")
                     stderr_target.flush()
             else:
-                original_input = " ".join(components + (["&"] if run_in_background else []) + ([operator, active_redirect_file] if active_redirect_file else []))
+                # Include the '&' token if we stripped it so 'command not found' echoes correctly
+                operator_str = []
+                if run_in_background: operator_str.append("&")
+                if active_redirect_file: operator_str.extend([operator, active_redirect_file])
+                
+                original_input = " ".join(components + operator_str)
                 stderr_target = file_handle if redirect_stderr_file else sys.stderr
                 stderr_target.write(f"{original_input}: command not found\n")
                 stderr_target.flush()
