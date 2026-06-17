@@ -310,7 +310,14 @@ def main():
             stdout_target.flush()
             
         elif command == "jobs":
-            # Will handle job enumeration in a future stage
+            for jid, job in jobs_registry.items():
+                proc = job["process"]
+                
+                # Check if the process has terminated (.poll() returns None if it is still running)
+                if proc.poll() is None:
+                    cmd_str = job["command"]
+                    # Format standard: [<id>]+  <padded_status><command>
+                    stdout_target.write(f"[{jid}]+  {'Running':<24}{cmd_str}\n")
             stdout_target.flush()
 
         # --- External Program Routing ---
@@ -323,22 +330,24 @@ def main():
                     sub_stderr = file_handle if redirect_stderr_file else None
                     
                     if run_in_background:
-                        # Use Popen to launch without blocking
                         process = subprocess.Popen(
                             [command] + args, 
                             executable=exec_path, 
                             stdout=sub_stdout, 
                             stderr=sub_stderr
                         )
-                        # Register the job sequentially
                         job_id = len(jobs_registry) + 1
-                        jobs_registry[job_id] = process
                         
-                        # Print confirmation to stdout
+                        # Store the reconstructed command string with the ampersand
+                        reconstructed_cmd = " ".join([command] + args) + " &"
+                        jobs_registry[job_id] = {
+                            "process": process,
+                            "command": reconstructed_cmd
+                        }
+                        
                         sys.stdout.write(f"[{job_id}] {process.pid}\n")
                         sys.stdout.flush()
                     else:
-                        # Use run for standard foreground blocking execution
                         subprocess.run(
                             [command] + args, 
                             executable=exec_path, 
