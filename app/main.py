@@ -6,7 +6,7 @@ import sys
 # Define the set of recognized shell builtins
 BUILTINS = ["exit", "echo", "type"]
 
-# Track completion state to differentiate between the first and second TAB press
+# Track completion state cleanly across tab iterations
 LAST_COMPLETION_TEXT = ""
 TAB_COUNT = 0
 
@@ -18,12 +18,10 @@ def get_all_matches(text):
     """
     matches = set()
 
-    # 1. Check builtins
     for b in BUILTINS:
         if b.startswith(text):
             matches.add(b)
 
-    # 2. Check executables in PATH directories
     path_env = os.environ.get("PATH")
     if path_env:
         path_separator = ";" if os.name == "nt" else ":"
@@ -46,54 +44,51 @@ def get_all_matches(text):
 
 def shell_completer(text, state):
     """
-    Standard GNU Readline completer. If a unique match exists, it handles it.
-    If multiple matches exist, it passes them down to our display hook.
+    Unified GNU Readline completer that intercepts multi-match counts
+    without relying on external, non-TTY-sensitive display hooks.
     """
     global LAST_COMPLETION_TEXT, TAB_COUNT
 
-    # If the user is typing something new, reset our tab tracking state
     current_line = readline.get_line_buffer()
+    
+    # If the user modified the line buffer context, reset our counters
     if current_line != LAST_COMPLETION_TEXT:
         LAST_COMPLETION_TEXT = current_line
         TAB_COUNT = 0
 
     matches = get_all_matches(text)
-    
+
+    # We only intervene if there are MULTIPLE distinct matches available
+    if len(matches) > 1:
+        # State 0 represents the initialization loop pass of the current TAB action
+        if state == 0:
+            TAB_COUNT += 1
+            
+            if TAB_COUNT == 1:
+                # First TAB press: Ring the bell
+                sys.stdout.write("\x07")
+                sys.stdout.flush()
+                return None
+                
+            elif TAB_COUNT >= 2:
+                # Second TAB press: Print choices on a fresh newline
+                sys.stdout.write("\n" + "  ".join(matches) + "\n")
+                
+                # Re-paint the primary shell prompt and original line buffer content
+                sys.stdout.write(f"$ {current_line}")
+                sys.stdout.flush()
+                
+                # Resynchronize readline cursor offsets manually
+                readline.redisplay()
+                return None
+        else:
+            return None
+
+    # Fallback to standard completion mechanics if exactly one match exists
     if state < len(matches):
-        # If there's exactly one match, append a trailing space
-        if len(matches) == 1:
-            return matches[state] + " "
-        return matches[state]
+        return matches[state] + " "
     else:
         return None
-
-
-def custom_matches_display(substitution, matches, longest_match_len):
-    """
-    Overrides how readline presents multiple matches when the user hits TAB.
-    """
-    global TAB_COUNT
-    TAB_COUNT += 1
-
-    if TAB_COUNT == 1:
-        # On the first TAB press, ring the terminal bell (\x07)
-        sys.stdout.write("\x07")
-        sys.stdout.flush()
-    elif TAB_COUNT >= 2:
-        # On the second TAB press, format and print matches on a new line
-        # The 'matches' list provided by readline includes the prefix at index 0,
-        # so we filter it out to get the actual unique command options.
-        actual_matches = sorted(list(set(matches[1:])))
-        
-        # Display matches separated by two spaces on a new line
-        sys.stdout.write("\n" + "  ".join(actual_matches) + "\n")
-        
-        # Re-render the shell prompt and the user's active buffer
-        sys.stdout.write(f"$ {readline.get_line_buffer()}")
-        sys.stdout.flush()
-        
-        # Force readline to recognize the cursor position after manual terminal updates
-        readline.redisplay()
 
 
 def parse_arguments(input_line):
@@ -102,10 +97,8 @@ def parse_arguments(input_line):
     double quotes, backslashes outside quotes, and conditional backslashes inside double quotes.
     """
     line = input_line.rstrip("\n")
-    
     args = []
     current_arg = []
-    
     quote_state = None
     escape_next = False
     has_content = False
@@ -203,9 +196,6 @@ def main():
     # --- Readline Configuration ---
     readline.set_completer(shell_completer)
     readline.parse_and_bind("tab: complete")
-    
-    # Register our custom intercept hook for handling multiple matches
-    readline.set_completion_display_matches_hook(custom_matches_display)
 
     while True:
         try:
