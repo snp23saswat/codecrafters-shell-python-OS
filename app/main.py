@@ -310,29 +310,37 @@ def main():
             stdout_target.flush()
             
         elif command == "jobs":
-            # 1. Gather jobs that are still actively running
-            active_jobs = []
-            for jid, job in jobs_registry.items():
-                if job["process"].poll() is None:
-                    active_jobs.append(jid)
+            all_jids = sorted(list(jobs_registry.keys()))
+            jobs_to_remove = []
             
-            # 2. Sort chronologically to correctly identify current/previous markers
-            active_jobs.sort()
-            
-            # 3. Print jobs dynamically applying the +, -, or space marker
-            for jid in active_jobs:
+            for jid in all_jids:
                 job = jobs_registry[jid]
-                cmd_str = job["command"]
+                proc = job["process"]
+                base_cmd = job["command"]
                 
-                if jid == active_jobs[-1]:
+                # Determine marker (+, -, or space)
+                if jid == all_jids[-1]:
                     marker = "+"
-                elif len(active_jobs) >= 2 and jid == active_jobs[-2]:
+                elif len(all_jids) >= 2 and jid == all_jids[-2]:
                     marker = "-"
                 else:
                     marker = " "
                     
-                stdout_target.write(f"[{jid}]{marker}  {'Running':<24}{cmd_str}\n")
+                # Evaluate job status
+                if proc.poll() is None:
+                    status = "Running"
+                    cmd_str = base_cmd + " &"
+                else:
+                    status = "Done"
+                    cmd_str = base_cmd
+                    jobs_to_remove.append(jid)
+                    
+                stdout_target.write(f"[{jid}]{marker}  {status:<24}{cmd_str}\n")
             stdout_target.flush()
+            
+            # Reap the completed jobs from the registry
+            for jid in jobs_to_remove:
+                del jobs_registry[jid]
 
         # --- External Program Routing ---
         else:
@@ -350,12 +358,17 @@ def main():
                             stdout=sub_stdout, 
                             stderr=sub_stderr
                         )
-                        job_id = len(jobs_registry) + 1
                         
-                        reconstructed_cmd = " ".join([command] + args) + " &"
+                        # Find the lowest available positive integer for the job ID
+                        job_id = 1
+                        while job_id in jobs_registry:
+                            job_id += 1
+                        
+                        # Store only the base command without the ampersand
+                        base_cmd = " ".join([command] + args)
                         jobs_registry[job_id] = {
                             "process": process,
-                            "command": reconstructed_cmd
+                            "command": base_cmd
                         }
                         
                         sys.stdout.write(f"[{job_id}] {process.pid}\n")
