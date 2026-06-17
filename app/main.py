@@ -12,11 +12,13 @@ def get_executable_path(command):
     if not path_env:
         return None
 
+    # POSIX uses ':', Windows uses ';'
     path_separator = ";" if os.name == "nt" else ":"
     directories = path_env.split(path_separator)
 
     for directory in directories:
         full_path = os.path.join(directory, command)
+        # Check both if the file exists AND if it has execute permissions
         if os.path.isfile(full_path) and os.access(full_path, os.X_OK):
             return full_path
 
@@ -24,19 +26,25 @@ def get_executable_path(command):
 
 
 def main():
+    # Define the set of recognized shell builtins
     BUILTINS = {"exit", "echo", "type"}
 
     while True:
+        # 1. Print the prompt
         sys.stdout.write("$ ")
         sys.stdout.flush()
 
+        # 2. Read the user's command
         input_line = sys.stdin.readline()
 
+        # Handle End-Of-File (EOF) gracefully
         if not input_line:
             break
 
+        # 3. Clean and parse the input line
         components = input_line.strip().split()
 
+        # Guard against empty inputs (if the user just presses Enter)
         if not components:
             continue
 
@@ -67,19 +75,18 @@ def main():
 
         # --- External Program Routing ---
         else:
-            # Check if the command is a valid executable path
             exec_path = get_executable_path(command)
             
             if exec_path:
                 try:
-                    # Execute the program, passing its path as Arg #0, followed by user args.
-                    # subprocess.run handles execution blocking and inherits stdout/stderr streams.
-                    subprocess.run([exec_path] + args)
+                    # Pass the short 'command' name as Arg #0 to satisfy the tester,
+                    # but use the explicit absolute 'exec_path' to point the OS to the file.
+                    subprocess.run([command] + args, executable=exec_path)
                 except Exception as e:
                     sys.stdout.write(f"Error executing {command}: {e}\n")
                     sys.stdout.flush()
             else:
-                # Fallback if neither a builtin nor an executable is found
+                # Fallback for unrecognized commands
                 original_input = " ".join(components)
                 sys.stdout.write(f"{original_input}: command not found\n")
                 sys.stdout.flush()
