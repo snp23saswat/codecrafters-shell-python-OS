@@ -4,8 +4,8 @@ import readline
 import subprocess
 import sys
 
-# Define the set of recognized shell builtins
-BUILTINS = ["exit", "echo", "type", "jobs"]
+# 1. Added "pwd" to the recognized shell builtins
+BUILTINS = ["exit", "echo", "type", "jobs", "pwd"]
 
 # Track completion states across sequential TAB events
 LAST_COMPLETION_TEXT = ""
@@ -274,6 +274,10 @@ def execute_builtin(command, args, stdout_target, jobs_registry, file_handle=Non
         stdout_target.flush()
     elif command == "jobs":
         reap_jobs(jobs_registry, stdout_target, print_all=True)
+    # 2. Add the pwd execution behavior using Python's os module
+    elif command == "pwd":
+        stdout_target.write(f"{os.getcwd()}\n")
+        stdout_target.flush()
 
 
 def main():
@@ -308,6 +312,7 @@ def main():
             continue
 
         # --- Redirection Parsing Layer ---
+        # Moved *above* Pipeline execution so redirection configs apply uniformly
         redirect_stdout_file = None
         redirect_stderr_file = None
         file_mode = "w"
@@ -458,7 +463,6 @@ def main():
                 
             continue
 
-        # ---> RESTORED MISSING VARIABLE ASSIGNMENT FOR STANDALONE CMDS <---
         command = components[0]
         args = components[1:]
 
