@@ -3,22 +3,60 @@ import subprocess
 import sys
 
 
+def parse_arguments(input_line):
+    """
+    Parses an input line into a list of arguments, respecting single quotes
+    and concatenating adjacent strings.
+    """
+    # Strip the trailing newline character
+    line = input_line.rstrip("\n")
+    
+    args = []
+    current_arg = []
+    in_quotes = False
+    has_content = False  # Track if we've started building an argument token
+
+    for char in line:
+        if in_quotes:
+            if char == "'":
+                in_quotes = False
+                has_content = True  # Handles empty quotes '' ensuring a token exists
+            else:
+                current_arg.append(char)
+                has_content = True
+        else:
+            if char == "'":
+                in_quotes = True
+                has_content = True
+            elif char.isspace():
+                if has_content:
+                    args.append("".join(current_arg))
+                    current_arg = []
+                    has_content = False
+            else:
+                current_arg.append(char)
+                has_content = True
+
+    # Append the final argument if the line didn't end with a space
+    if has_content:
+        args.append("".join(current_arg))
+
+    return args
+
+
 def get_executable_path(command):
     """
     Searches the PATH environment variable for a matching executable.
-    Returns the absolute path if found and executable, otherwise None.
     """
     path_env = os.environ.get("PATH")
     if not path_env:
         return None
 
-    # POSIX uses ':', Windows uses ';'
     path_separator = ";" if os.name == "nt" else ":"
     directories = path_env.split(path_separator)
 
     for directory in directories:
         full_path = os.path.join(directory, command)
-        # Check both if the file exists AND if it has execute permissions
         if os.path.isfile(full_path) and os.access(full_path, os.X_OK):
             return full_path
 
@@ -26,25 +64,20 @@ def get_executable_path(command):
 
 
 def main():
-    # Define the set of recognized shell builtins
     BUILTINS = {"exit", "echo", "type"}
 
     while True:
-        # 1. Print the prompt
         sys.stdout.write("$ ")
         sys.stdout.flush()
 
-        # 2. Read the user's command
         input_line = sys.stdin.readline()
 
-        # Handle End-Of-File (EOF) gracefully
         if not input_line:
             break
 
-        # 3. Clean and parse the input line
-        components = input_line.strip().split()
+        # Use our custom state-machine parser instead of .strip().split()
+        components = parse_arguments(input_line)
 
-        # Guard against empty inputs (if the user just presses Enter)
         if not components:
             continue
 
@@ -79,14 +112,11 @@ def main():
             
             if exec_path:
                 try:
-                    # Pass the short 'command' name as Arg #0 to satisfy the tester,
-                    # but use the explicit absolute 'exec_path' to point the OS to the file.
                     subprocess.run([command] + args, executable=exec_path)
                 except Exception as e:
                     sys.stdout.write(f"Error executing {command}: {e}\n")
                     sys.stdout.flush()
             else:
-                # Fallback for unrecognized commands
                 original_input = " ".join(components)
                 sys.stdout.write(f"{original_input}: command not found\n")
                 sys.stdout.flush()
