@@ -17,7 +17,6 @@ def parse_arguments(input_line):
     escape_next = False
     has_content = False
 
-    # Switch to index tracking to peek ahead at upcoming characters
     i = 0
     while i < len(line):
         char = line[i]
@@ -44,21 +43,17 @@ def parse_arguments(input_line):
                 has_content = True
                 i += 1
             elif char == "\\":
-                # Look ahead to see what the backslash is attempting to escape
                 if i + 1 < len(line):
                     next_char = line[i + 1]
                     if next_char in ('"', '\\', '$', '`'):
-                        # Valid escape: Append the escaped character, skip the backslash
                         current_arg.append(next_char)
                         has_content = True
-                        i += 2  # Move past both the backslash and the escaped character
+                        i += 2
                     else:
-                        # Invalid escape inside double quotes: Keep the backslash literally
                         current_arg.append(char)
                         has_content = True
                         i += 1
                 else:
-                    # Trailing backslash at the very end of double quotes
                     current_arg.append(char)
                     has_content = True
                     i += 1
@@ -128,30 +123,66 @@ def main():
         if not components:
             continue
 
+        # --- Redirection Parsing Layer ---
+        redirect_file = None
+        
+        # Check if either '>' or '1>' is present in the arguments list
+        if len(components) >= 3:
+            if components[-2] in (">", "1>"):
+                redirect_file = components[-1]
+                # Slice the operator and filename out of our command array
+                components = components[:-2]
+
+        if not components:
+            continue
+
         command = components[0]
         args = components[1:]
 
+        # Create or clear the target file early if redirection is active
+        stdout_target = sys.stdout
+        file_handle = None
+        
+        if redirect_file:
+            try:
+                # Ensure parent directories exist
+                parent_dir = os.path.dirname(redirect_file)
+                if parent_dir:
+                    os.makedirs(parent_dir, exist_ok=True)
+                
+                # Open file in overwrite mode ('w')
+                file_handle = open(redirect_file, "w")
+                stdout_target = file_handle
+            except Exception as e:
+                sys.stderr.write(f"shell: redirection error: {e}\n")
+                sys.stderr.flush()
+                if file_handle:
+                    file_handle.close()
+                continue
+
         # --- Builtin Command Routing ---
         if command == "exit":
+            if file_handle:
+                file_handle.close()
             sys.exit(0)
 
         elif command == "echo":
             output = " ".join(args)
-            sys.stdout.write(f"{output}\n")
-            sys.stdout.flush()
+            stdout_target.write(f"{output}\n")
+            stdout_target.flush()
 
         elif command == "type":
             if args:
                 target_command = args[0]
                 if target_command in BUILTINS:
-                    sys.stdout.write(f"{target_command} is a shell builtin\n")
+                    stdout_target.write(f"{target_command} is a shell builtin\n")
                 else:
                     exec_path = get_executable_path(target_command)
                     if exec_path:
-                        sys.stdout.write(f"{target_command} is {exec_path}\n")
+                        stdout_target.write(f"{target_command} is {exec_path}\n")
                     else:
-                        sys.stdout.write(f"{target_command}: not found\n")
-            sys.stdout.flush()
+                        stdout_target.write(f"{target_command}: not found\n")
+            stdout_target.flush()
 
         # --- External Program Routing ---
         else:
@@ -159,14 +190,23 @@ def main():
             
             if exec_path:
                 try:
-                    subprocess.run([command] + args, executable=exec_path)
+                    if file_handle:
+                        # Redirect only stdout, leaving stderr pointing to standard terminal output
+                        subprocess.run([command] + args, executable=exec_path, stdout=file_handle)
+                    else:
+                        subprocess.run([command] + args, executable=exec_path)
                 except Exception as e:
-                    sys.stdout.write(f"Error executing {command}: {e}\n")
-                    sys.stdout.flush()
+                    sys.stderr.write(f"Error executing {command}: {e}\n")
+                    sys.stderr.flush()
             else:
-                original_input = " ".join(components)
+                # Note: Unrecognized command errors are written to the terminal stream, not the redirected file
+                original_input = " ".join(components + ([components[-2], redirect_file] if redirect_file else []))
                 sys.stdout.write(f"{original_input}: command not found\n")
                 sys.stdout.flush()
+
+        # Clean up file structures safely at the end of the cycle
+        if file_handle:
+            file_handle.close()
 
 
 if __name__ == "__main__":
