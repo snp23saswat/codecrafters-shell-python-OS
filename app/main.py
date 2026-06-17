@@ -6,24 +6,27 @@ import sys
 def parse_arguments(input_line):
     """
     Parses an input line into a list of arguments, respecting single quotes,
-    double quotes, and backslash escaping outside of quotes.
+    double quotes, backslashes outside quotes, and conditional backslashes inside double quotes.
     """
     line = input_line.rstrip("\n")
     
     args = []
     current_arg = []
     
-    # Track state: None (unquoted), "'" (single quotes), or '"' (double quotes)
     quote_state = None
     escape_next = False
-    has_content = False  # Ensure empty strings like "" or '' are recognized as tokens
+    has_content = False
 
-    for char in line:
+    # Switch to index tracking to peek ahead at upcoming characters
+    i = 0
+    while i < len(line):
+        char = line[i]
+
         if escape_next:
-            # Under the escaped state, the current character is treated literally
             current_arg.append(char)
             has_content = True
             escape_next = False
+            i += 1
             continue
 
         if quote_state == "'":
@@ -33,14 +36,36 @@ def parse_arguments(input_line):
             else:
                 current_arg.append(char)
                 has_content = True
+            i += 1
                 
         elif quote_state == '"':
             if char == '"':
                 quote_state = None
                 has_content = True
+                i += 1
+            elif char == "\\":
+                # Look ahead to see what the backslash is attempting to escape
+                if i + 1 < len(line):
+                    next_char = line[i + 1]
+                    if next_char in ('"', '\\', '$', '`'):
+                        # Valid escape: Append the escaped character, skip the backslash
+                        current_arg.append(next_char)
+                        has_content = True
+                        i += 2  # Move past both the backslash and the escaped character
+                    else:
+                        # Invalid escape inside double quotes: Keep the backslash literally
+                        current_arg.append(char)
+                        has_content = True
+                        i += 1
+                else:
+                    # Trailing backslash at the very end of double quotes
+                    current_arg.append(char)
+                    has_content = True
+                    i += 1
             else:
                 current_arg.append(char)
                 has_content = True
+                i += 1
                 
         else:  # Unquoted state
             if char == "\\":
@@ -59,8 +84,8 @@ def parse_arguments(input_line):
             else:
                 current_arg.append(char)
                 has_content = True
+            i += 1
 
-    # Flush the final argument if the line didn't end with an unescaped space
     if has_content:
         args.append("".join(current_arg))
 
