@@ -4,8 +4,8 @@ import readline
 import subprocess
 import sys
 
-# 1. Added "pwd" to the recognized shell builtins
-BUILTINS = ["exit", "echo", "type", "jobs", "pwd"]
+# Define the set of recognized shell builtins
+BUILTINS = ["exit", "echo", "type", "jobs", "pwd", "cd"]
 
 # Track completion states across sequential TAB events
 LAST_COMPLETION_TEXT = ""
@@ -274,10 +274,20 @@ def execute_builtin(command, args, stdout_target, jobs_registry, file_handle=Non
         stdout_target.flush()
     elif command == "jobs":
         reap_jobs(jobs_registry, stdout_target, print_all=True)
-    # 2. Add the pwd execution behavior using Python's os module
     elif command == "pwd":
         stdout_target.write(f"{os.getcwd()}\n")
         stdout_target.flush()
+    elif command == "cd":
+        if args:
+            target_dir = args[0]
+            try:
+                os.chdir(target_dir)
+            except FileNotFoundError:
+                sys.stdout.write(f"cd: {target_dir}: No such file or directory\n")
+                sys.stdout.flush()
+            except NotADirectoryError:
+                sys.stdout.write(f"cd: {target_dir}: Not a directory\n")
+                sys.stdout.flush()
 
 
 def main():
