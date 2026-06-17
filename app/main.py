@@ -1,4 +1,5 @@
 import os
+import subprocess
 import sys
 
 
@@ -11,15 +12,11 @@ def get_executable_path(command):
     if not path_env:
         return None
 
-    # Split PATH into individual directories.
-    # POSIX uses ':', Windows uses ';'
     path_separator = ";" if os.name == "nt" else ":"
     directories = path_env.split(path_separator)
 
     for directory in directories:
         full_path = os.path.join(directory, command)
-        
-        # os.X_OK checks both if the file exists AND if it has execute permissions
         if os.path.isfile(full_path) and os.access(full_path, os.X_OK):
             return full_path
 
@@ -46,6 +43,7 @@ def main():
         command = components[0]
         args = components[1:]
 
+        # --- Builtin Command Routing ---
         if command == "exit":
             sys.exit(0)
 
@@ -57,12 +55,8 @@ def main():
         elif command == "type":
             if args:
                 target_command = args[0]
-                
-                # Step 1: Check if it's a shell builtin
                 if target_command in BUILTINS:
                     sys.stdout.write(f"{target_command} is a shell builtin\n")
-                
-                # Step 2: Check if it's an executable file in the PATH
                 else:
                     exec_path = get_executable_path(target_command)
                     if exec_path:
@@ -71,10 +65,24 @@ def main():
                         sys.stdout.write(f"{target_command}: not found\n")
             sys.stdout.flush()
 
+        # --- External Program Routing ---
         else:
-            original_input = " ".join(components)
-            sys.stdout.write(f"{original_input}: command not found\n")
-            sys.stdout.flush()
+            # Check if the command is a valid executable path
+            exec_path = get_executable_path(command)
+            
+            if exec_path:
+                try:
+                    # Execute the program, passing its path as Arg #0, followed by user args.
+                    # subprocess.run handles execution blocking and inherits stdout/stderr streams.
+                    subprocess.run([exec_path] + args)
+                except Exception as e:
+                    sys.stdout.write(f"Error executing {command}: {e}\n")
+                    sys.stdout.flush()
+            else:
+                # Fallback if neither a builtin nor an executable is found
+                original_input = " ".join(components)
+                sys.stdout.write(f"{original_input}: command not found\n")
+                sys.stdout.flush()
 
 
 if __name__ == "__main__":
