@@ -280,13 +280,22 @@ def execute_builtin(command, args, stdout_target, jobs_registry, file_handle=Non
     elif command == "cd":
         if args:
             target_dir = args[0]
+            
+            # --- HOME DIRECTORY PARSING ---
+            if target_dir == "~":
+                target_dir = os.environ.get("HOME", "")
+            elif target_dir.startswith("~/"):
+                target_dir = os.path.join(os.environ.get("HOME", ""), target_dir[2:])
+                
             try:
                 os.chdir(target_dir)
             except FileNotFoundError:
-                sys.stdout.write(f"cd: {target_dir}: No such file or directory\n")
+                # The prompt tests expect the original input string to be printed in the error, 
+                # so we format it with the literal args[0] rather than the evaluated target_dir path
+                sys.stdout.write(f"cd: {args[0]}: No such file or directory\n")
                 sys.stdout.flush()
             except NotADirectoryError:
-                sys.stdout.write(f"cd: {target_dir}: Not a directory\n")
+                sys.stdout.write(f"cd: {args[0]}: Not a directory\n")
                 sys.stdout.flush()
 
 
@@ -322,7 +331,6 @@ def main():
             continue
 
         # --- Redirection Parsing Layer ---
-        # Moved *above* Pipeline execution so redirection configs apply uniformly
         redirect_stdout_file = None
         redirect_stderr_file = None
         file_mode = "w"
